@@ -31,5 +31,8 @@ Remote (cloud box): run `deploy/bootstrap_cloud.sh`, then add `http://<host>:800
 - **Blender path is untested here** (no Blender in the dev container); the script follows the 4.2 API and fails soft to the numpy fallback, recording `blender_error` in the asset status.
 - **Free GPU reality:** Colab/Kaggle free tiers give a T4/P100 with session limits and no stable public URL (use a tunnel). Fine for development, not for a production service.
 
-## Training your own generator (not a fork)
+## Training your own generator
+A full pipeline lives in `src/meshforge/train` (curation with license allowlist, preprocessing, shape VAE, image-conditioned rectified-flow transformer, evaluation, sampling, worker integration). See [docs/TRAINING.md](docs/TRAINING.md) for commands, verified status and the data/compute needed for Meshy-class quality. The pipeline is smoke-tested on CPU with synthetic data only; no production-quality model exists yet.
+
+### Licensing notes
 Plan: train a sparse-voxel/structured-latent shape model on data you have rights to. TRELLIS (MIT) and Hunyuan3D (Tencent Community License) are references for architecture and benchmarks. Check licenses before using weights or outputs: Hunyuan3D's license excludes the EU, UK and South Korea and has commercial thresholds; many 3D datasets (Objaverse subsets) carry mixed per-asset licenses, so filter to CC0/CC-BY. A model trained on that data and released under your terms is your own; fine-tuning their weights is a derivative and inherits their license.
