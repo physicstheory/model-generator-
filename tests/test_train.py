@@ -46,3 +46,36 @@ def test_end_to_end_train_vae_flow_sample(tmp_path):
     from meshforge.train.evaluate import eval_vae
     r = eval_vae(tmp_path / "run", tmp_path / "shards", max_items=4, grid=24)
     assert 0 <= r["iou"] <= 1
+
+
+def test_text_conditioning_and_pack_views(tmp_path):
+    import numpy as np
+    from PIL import Image
+    man = tmp_path / "synth"; cli.main(["synth", str(man), "-n", "6"])
+    cli.main(["curate", str(man / "manifest.jsonl"), str(tmp_path / "cur.jsonl")])
+    # fake a render dir for the first asset so ShardDataset takes the renders path
+    rec = json.loads((tmp_path / "cur.jsonl").read_text().splitlines()[0])
+    rd = tmp_path / "rd"; rd.mkdir()
+    R = np.eye(3).tolist()
+    Image.fromarray((np.random.rand(40, 40, 4) * 255).astype("uint8"), "RGBA").save(rd / "view_00.png")
+    (rd / "views.json").write_text(json.dumps({"views": [{"file": "view_00.png", "R": R}], "pbr": {}}))
+    rec["render_dir"] = str(rd)
+    lines = (tmp_path / "cur.jsonl").read_text().splitlines(); lines[0] = json.dumps(rec)
+    (tmp_path / "cur.jsonl").write_text("\n".join(lines) + "\n")
+    cli.main(["preprocess", str(tmp_path / "cur.jsonl"), str(tmp_path / "shards"), "--n-surface", "3000", "--n-query", "4000"])
+    assert len(list((tmp_path / "shards").glob("*.views.npz"))) == 1
+    from meshforge.train.data import ShardDataset
+    ds = ShardDataset(tmp_path / "shards", "flow", 512, image_res=32)
+    items = [ds[i] for i in range(len(ds))]
+    assert all(it["image"].shape == (3, 32, 32) and it["caption"].startswith("a 3D model made of") for it in items)
+    cfg = load_config("configs/tiny_text.json", data_dir=str(tmp_path / "shards"), out_dir=str(tmp_path / "run"), steps=60, log_every=1000, ckpt_every=60)
+    train_vae(cfg)
+    cfg.train.steps = 30
+    train_flow(cfg)
+    from meshforge.train.sample import Generator
+    g = Generator(tmp_path / "run")
+    zt = g.sample_latent(text="a 3D model made of sphere", steps=3)          # text only
+    zi = g.sample_latent(image=torch.ones(3, 64, 64), steps=3)               # image only
+    zb = g.sample_latent(image=torch.ones(3, 64, 64), text="box", steps=3)   # both
+    assert zt.shape == zi.shape == zb.shape == (1, 32, 8)
+    assert not torch.allclose(zt, zi)

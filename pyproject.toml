@@ -7,7 +7,7 @@ dependencies = ["numpy>=1.26", "mcp>=2.0", "httpx>=0.27"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
-train = ["torch>=2.3", "scikit-image", "pillow", "trimesh"]
+train = ["torch>=2.3", "scikit-image", "pillow", "trimesh", "transformers", "diffusers"]
 
 [project.scripts]
 meshforge-mcp = "meshforge.server:main"

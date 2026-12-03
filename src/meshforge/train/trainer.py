@@ -131,9 +131,13 @@ def train_flow(cfg: Config) -> dict:
         for g in opt.param_groups:
             g["lr"] = _lr(step, t)
         with _autocast(dev, t.amp):
-            cond = model.cond(b["image"])
-            drop = torch.rand(len(z), device=dev) < cfg.flow.cond_dropout
-            cond = torch.where(drop[:, None, None], model.null.expand_as(cond), cond)
+            fc = cfg.flow
+            u = torch.rand(len(z), device=dev)
+            has_txt = model.txt is not None
+            null = u < fc.cond_dropout  # unconditional
+            txt_only = (u >= fc.cond_dropout) & (u < fc.cond_dropout + fc.text_only_prob) & has_txt
+            img_only = (u >= fc.cond_dropout + fc.text_only_prob) & (u < fc.cond_dropout + fc.text_only_prob + fc.image_only_prob) & has_txt
+            cond = model.cond(b["image"], list(b["caption"]) if has_txt else None, drop_image=null | txt_only, drop_text=(null | img_only) if has_txt else None)
             v = net(xt, tt, cond)
             loss = F.mse_loss(v.float(), z - noise)
         opt.zero_grad(set_to_none=True); loss.backward()

@@ -16,8 +16,7 @@ import torch
 
 from ..mesh import Mesh, read_obj
 
-# Conservative default: commercial-safe. 'own' = assets you made / commissioned with full rights.
-ALLOWED_LICENSES = {"cc0", "cc-by", "public-domain", "mit", "apache-2.0", "own"}
+from ..licenses import ALLOWED_LICENSES  # noqa: F401  (re-exported)
 
 
 def read_any(path: str | Path) -> Mesh:
@@ -96,7 +95,7 @@ def sample_surface(m: Mesh, n: int, rng: np.random.Generator) -> np.ndarray:
     return np.hstack([pts, m.face_normals()[f]]).astype(np.float32)
 
 
-def preprocess(path: str | Path, out: str | Path, n_surface=40000, n_query=40000, seed=0, device="cpu") -> dict:
+def preprocess(path: str | Path, out: str | Path, n_surface=40000, n_query=40000, seed=0, device="cpu", caption: str = "", render_dir: str | Path | None = None, view_res: int = 256) -> dict:
     rng = np.random.default_rng(seed)
     m = read_any(path)
     lo, hi = m.bounds()
@@ -111,8 +110,12 @@ def preprocess(path: str | Path, out: str | Path, n_surface=40000, n_query=40000
     q = np.clip(np.vstack([near, uni]), -1, 1).astype(np.float32)
     tris = torch.tensor(m.vertices[m.faces], dtype=torch.float32, device=device)
     occ = (winding_number(torch.tensor(q, device=device), tris).abs() > 0.5).cpu().numpy()
-    np.savez_compressed(out, surface=surf, queries=q, occ=occ)
-    return {"inside_fraction": float(occ.mean())}
+    np.savez_compressed(out, surface=surf, queries=q, occ=occ, caption=np.array(caption or ""))
+    n_views = 0
+    if render_dir and (Path(render_dir) / "views.json").exists():  # Blender PBR renders -> <shard>.views.npz
+        from ..sourcing.ingest import pack_views
+        n_views = pack_views(render_dir, Path(out).with_suffix(".views.npz"), view_res)
+    return {"inside_fraction": float(occ.mean()), "views": n_views}
 
 
 def preprocess_all(curated: str | Path, shard_dir: str | Path, **kw) -> int:
@@ -122,7 +125,7 @@ def preprocess_all(curated: str | Path, shard_dir: str | Path, **kw) -> int:
         rec = json.loads(line)
         out = Path(shard_dir) / f"{rec['hash'][:16]}.npz"
         if not out.exists():
-            preprocess(rec["path"], out, **kw)
+            preprocess(rec["path"], out, caption=rec.get("caption", ""), render_dir=rec.get("render_dir"), **kw)
         n += 1
     return n
 
@@ -159,8 +162,9 @@ def render_view(surface: np.ndarray, R: np.ndarray, res: int = 128) -> np.ndarra
 class ShardDataset(torch.utils.data.Dataset):
     """mode='vae' -> surface + occupancy queries.  mode='flow' -> surface in view frame + image."""
 
-    def __init__(self, shard_dir, mode="vae", n_surface=2048, n_query=4096, image_res=128, repeat=1):
-        self.files = sorted(Path(shard_dir).glob("*.npz")) * repeat
+    def __init__(self, shard_dir, mode="vae", n_surface=2048, n_query=4096, image_res=128, repeat=1, require_renders=False):
+        self.files = sorted(p for p in Path(shard_dir).glob("*.npz") if not p.name.endswith(".views.npz")) * repeat
+        self.require_renders = require_renders
         if not self.files:
             raise FileNotFoundError(f"no shards in {shard_dir}; run `meshforge-train preprocess`")
         self.mode, self.ns, self.nq, self.res = mode, n_surface, n_query, image_res
@@ -175,8 +179,20 @@ class ShardDataset(torch.utils.data.Dataset):
         if self.mode == "vae":
             qi = rng.choice(len(d["queries"]), self.nq, replace=len(d["queries"]) < self.nq)
             return {"surface": torch.from_numpy(s), "queries": torch.from_numpy(d["queries"][qi]), "occ": torch.from_numpy(d["occ"][qi].astype(np.float32))}
-        R = rot_yaw_pitch(rng.uniform(-math.pi, math.pi), rng.uniform(-0.35, 0.7))
-        full = d["surface"][rng.choice(len(d["surface"]), 30000, replace=len(d["surface"]) < 30000)]
-        img = render_view(full, R, self.res)
+        caption = str(d["caption"]) if "caption" in d.files else ""
+        vf = self.files[i].with_suffix(".views.npz")
+        if vf.exists():  # Blender PBR renders: realistic lighting/materials, rotation stored per view
+            v = np.load(vf)
+            k = rng.integers(len(v["images"]))
+            R = v["rots"][k]
+            img = torch.from_numpy(v["images"][k].astype(np.float32) / 255)
+            if img.shape[-1] != self.res:
+                img = torch.nn.functional.interpolate(img[None], size=(self.res, self.res), mode="bilinear", antialias=True, align_corners=False)[0]
+        else:
+            if self.require_renders:
+                raise FileNotFoundError(f"{vf.name} missing: run ingest to render PBR views")
+            R = rot_yaw_pitch(rng.uniform(-math.pi, math.pi), rng.uniform(-0.35, 0.7))
+            full = d["surface"][rng.choice(len(d["surface"]), 30000, replace=len(d["surface"]) < 30000)]
+            img = torch.from_numpy(render_view(full, R, self.res))  # fallback: untextured normal shading
         sv = np.hstack([s[:, :3] @ R.T, s[:, 3:] @ R.T]).astype(np.float32)  # shape expressed in the camera frame
-        return {"surface": torch.from_numpy(sv), "image": torch.from_numpy(img)}
+        return {"surface": torch.from_numpy(sv), "image": img, "caption": caption}

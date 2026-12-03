@@ -25,11 +25,18 @@ class Generator:
         self.scale, self.vc, self.fc = f["latent_scale"], vc, fc
 
     @torch.no_grad()
-    def sample_latent(self, image: torch.Tensor, steps=50, guidance=5.0, seed=0) -> torch.Tensor:
+    def sample_latent(self, image: torch.Tensor | None = None, text: str | None = None, steps=50, guidance=5.0, seed=0) -> torch.Tensor:
+        """image and/or text conditioning. text requires a flow model trained with a text encoder."""
+        if image is None and text is None:
+            raise ValueError("need an image, a text prompt, or both")
+        if text is not None and self.flow.txt is None:
+            if image is None:
+                raise RuntimeError("this checkpoint has no text encoder; train with flow.text_encoder='clip' or give an image / use MESHFORGE_T2I")
+            text = None
         g = torch.Generator(self.dev).manual_seed(seed)
         x = torch.randn(1, self.vc.n_latents, self.vc.latent_ch, device=self.dev, generator=g)
-        c = self.flow.cond(image.to(self.dev)[None])
-        u = self.flow.null.expand_as(c)
+        c = self.flow.cond(None if image is None else image.to(self.dev)[None], None if text is None else [text], batch=1, device=self.dev)
+        u = self.flow.null_cond(1, self.dev)
         for i in range(steps):
             t = torch.full((1,), i / steps, device=self.dev)
             vc, vu = self.flow(x, t, c), self.flow(x, t, u)
@@ -50,9 +57,10 @@ class Generator:
             m.faces = m.faces[:, ::-1].copy()
         return m
 
-    def generate(self, image: np.ndarray, steps=50, guidance=5.0, grid=96, seed=0) -> Mesh:
+    def generate(self, image: np.ndarray | None = None, text: str | None = None, steps=50, guidance=5.0, grid=96, seed=0) -> Mesh:
         """image: (3,H,W) float in [0,1] on white background, object centred (see prepare_image)."""
-        return self.to_mesh(self.sample_latent(torch.from_numpy(image).float(), steps, guidance, seed), grid)
+        img = None if image is None else torch.from_numpy(image).float()
+        return self.to_mesh(self.sample_latent(img, text, steps, guidance, seed), grid)
 
 
 def prepare_image(data: bytes, res: int) -> np.ndarray:
@@ -69,17 +77,25 @@ _gen: Generator | None = None
 
 
 def generate(prompt: str, image_b64: str | None, seed: int = 0):
-    """Entry point for the GPU worker:  MESHFORGE_MODEL=meshforge.train.sample:generate  MESHFORGE_RUN=runs/xyz"""
+    """Entry point for the GPU worker:  MESHFORGE_MODEL=meshforge.train.sample:generate  MESHFORGE_RUN=runs/xyz
+
+    Text prompts (MESHFORGE_TEXT_MODE):
+      direct     text tokens condition the 3D model itself (needs flow.text_encoder trained)
+      via_image  prompt -> text-to-image model (MESHFORGE_T2I) -> image-to-3D; usually sharper for complex prompts
+      auto       via_image if a T2I model is configured, else direct
+    """
     global _gen
     if _gen is None:
         _gen = Generator(os.environ["MESHFORGE_RUN"])
+    from .t2i import text_to_image
+    has_text = _gen.flow.txt is not None
+    mode = os.environ.get("MESHFORGE_TEXT_MODE", "auto")
+    image = None
     if image_b64:
-        raw = base64.b64decode(image_b64)
-    else:  # text path = text->image hook (any image model you are licensed to use) then image->3D
-        hook = os.environ.get("MESHFORGE_T2I")
-        if not hook:
-            raise RuntimeError("text-only request needs MESHFORGE_T2I=module:function(prompt, seed)->PNG bytes")
-        import importlib
-        mod, fn = hook.split(":"); raw = getattr(importlib.import_module(mod), fn)(prompt, seed)
-    m = _gen.generate(prepare_image(raw, _gen.fc.image_res), seed=seed)
+        image = prepare_image(base64.b64decode(image_b64), _gen.fc.image_res)
+    elif mode == "via_image" or (mode == "auto" and os.environ.get("MESHFORGE_T2I")):
+        image = prepare_image(text_to_image(prompt, seed), _gen.fc.image_res)
+    elif not has_text:
+        raise RuntimeError("text-only request: checkpoint has no text encoder and MESHFORGE_T2I is not set")
+    m = _gen.generate(image, prompt if has_text else None, seed=seed)
     return m.vertices, m.faces
