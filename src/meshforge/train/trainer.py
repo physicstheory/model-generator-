@@ -37,7 +37,12 @@ def _forever(dl):
     while True:
         if hasattr(dl.sampler, "set_epoch"):
             dl.sampler.set_epoch(ep)
-        yield from dl
+        got = False
+        for b in dl:
+            got = True
+            yield b
+        if not got:  # drop_last with fewer samples than one batch would otherwise spin forever
+            raise ValueError(f"dataset has fewer samples than batch size {dl.batch_size}; add data or lower train.batch")
         ep += 1
 
 
@@ -72,7 +77,7 @@ def train_vae(cfg: Config) -> dict:
         print(f"[vae] params={count_params(model)/1e6:.1f}M device={dev} world={world} resume_step={step}")
     hist, t0 = [], time.time()
     while step < t.steps:
-        b = {k: v.to(dev, non_blocking=True) for k, v in next(dl).items()}
+        b = {k: (v.to(dev, non_blocking=True) if torch.is_tensor(v) else v) for k, v in next(dl).items()}
         for g in opt.param_groups:
             g["lr"] = _lr(step, t)
         with _autocast(dev, t.amp):
@@ -119,7 +124,7 @@ def train_flow(cfg: Config) -> dict:
         print(f"[flow] params={count_params(model)/1e6:.1f}M device={dev} world={world} resume_step={step}")
     hist, t0 = [], time.time()
     while step < t.steps:
-        b = {k: v.to(dev, non_blocking=True) for k, v in next(dl).items()}
+        b = {k: (v.to(dev, non_blocking=True) if torch.is_tensor(v) else v) for k, v in next(dl).items()}
         with torch.no_grad():
             z, _ = vae.encode(b["surface"], sample=False)
             if scale is None:  # normalize latents to unit variance (computed once, stored in ckpt)

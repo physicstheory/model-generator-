@@ -51,7 +51,7 @@ def test_end_to_end_train_vae_flow_sample(tmp_path):
 def test_text_conditioning_and_pack_views(tmp_path):
     import numpy as np
     from PIL import Image
-    man = tmp_path / "synth"; cli.main(["synth", str(man), "-n", "6"])
+    man = tmp_path / "synth"; cli.main(["synth", str(man), "-n", "24"])
     cli.main(["curate", str(man / "manifest.jsonl"), str(tmp_path / "cur.jsonl")])
     # fake a render dir for the first asset so ShardDataset takes the renders path
     rec = json.loads((tmp_path / "cur.jsonl").read_text().splitlines()[0])

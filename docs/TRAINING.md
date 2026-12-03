@@ -1,5 +1,25 @@
 # Training the MeshForge generator
 
+## Data pipeline: source → Blender PBR renders → captions → shards
+```bash
+pip install -e ".[train]"                       # plus Blender: BLENDER_BIN=/path/blender  or  MESHFORGE_BPY_PYTHON=<python with `pip install bpy`>
+meshforge-train source polyhaven data/raw --limit 500            # all CC0
+meshforge-train source objaverse data/raw --limit 5000 --shard 000-000 --licenses cc0 cc-by   # license filtered BEFORE download
+SKETCHFAB_TOKEN=... meshforge-train source sketchfab data/raw --query "stylized prop" --limit 500
+meshforge-train ingest data/raw/manifest.jsonl data/ingested.jsonl data/ing --views 12 --res 256 --workers 4 [--hdri-dir hdris/] [--require-pbr]
+MESHFORGE_CAPTIONER=my_vlm:caption meshforge-train caption data/ingested.jsonl data/captioned.jsonl
+meshforge-train curate data/captioned.jsonl data/curated.jsonl
+meshforge-train preprocess data/curated.jsonl data/shards --device cuda
+meshforge-train attribution data/curated.jsonl data/ATTRIBUTIONS.md
+```
+`ingest` runs one headless Blender per asset: imports glb/gltf/obj/fbx/stl/ply, normalises to the training frame, exports clean triangulated geometry, reports PBR texture coverage, and renders RGBA views with Cycles under randomised lighting (or random HDRIs from `--hdri-dir`, e.g. Poly Haven CC0 HDRIs). The view camera/rotation convention is identical to the numpy renderer; `tests/test_blender.py` checks silhouette agreement.
+
+## Text-to-3D
+* **Direct:** `flow.text_encoder` = `clip` (frozen CLIP ViT-L/14, MIT) or `tiny`. One model is trained with random conditioning dropout (image+text, text-only, image-only, none), so it serves image-to-3D, text-to-3D and both, with classifier-free guidance.
+* **Via image:** `MESHFORGE_T2I=diffusers` (default FLUX.1-schnell, Apache-2.0; `MESHFORGE_T2I_MODEL` to change) or `module:function`, then image-to-3D. `MESHFORGE_TEXT_MODE=direct|via_image|auto`.
+* Text-only generation has no view, so the model chooses the object's orientation itself.
+* Caption quality drives prompt following. Metadata captions (name + tags) are a weak fallback; use a VLM captioner on the renders.
+
 ```
 manifest.jsonl ─curate─▶ curated.jsonl ─preprocess─▶ shards/*.npz ─▶ [1] vae ─▶ [2] flow ─▶ eval ─▶ worker
  (path, license)   license allowlist,     surface pts + normals,       shape      image→latent    IoU / chamfer /
@@ -26,13 +46,13 @@ Runs resume automatically from `out_dir/*.pt`.
 * Output goes to the existing Blender stage, which produces the quad-dominant topology, UVs and exports. Learned topology is not part of this model.
 
 ## Status: what was verified and what was not
-Verified on CPU with the `tiny` config on synthetic primitives: curation, winding-number occupancy, both training loops (VAE BCE falls ≥20%), checkpoint → sampling latents, evaluation metrics. **That proves the plumbing, not quality.** No real-data run, no GPU run, no DDP run, no DINOv2 run, and no end-to-end image→mesh on a trained model has been done. A tiny model on toy data cannot produce usable assets.
+Verified: curation, winding-number occupancy, both training loops on CPU with the `tiny` configs (VAE loss falls ≥20%), text/image/both/none conditioning and sampling of latents, evaluation metrics, mocked-HTTP tests of the Objaverse/Poly Haven connectors, and with real Blender 5.3 (`bpy` module): live Poly Haven download → ingest → curate → shards with packed PBR views for 4 assets, the Blender topology stage (sphere → 2000 tris, ~50% quads), and view/training camera agreement. **That proves the plumbing, not model quality.** Not run: any GPU run, DDP, DINOv2, CLIP, diffusers/FLUX, a VLM captioner, the Sketchfab connector against the live API, Objaverse live download, or an image/text→mesh result from a trained model. Only 4 assets have gone through the real pipeline; lighting is untuned and uninspected beyond one render. A tiny model on toy data cannot produce usable assets.
 
 ## What "Meshy-level" actually requires (not something code alone provides)
 | Need | Rough scale | Notes |
 |---|---|---|
 | Data | 100k–1M+ **licensed** clean meshes | Filter to CC0/CC-BY/own. Objaverse(-XL) is mixed-license per asset; the curate step enforces the allowlist. Commissioning or buying assets is the cleanest route. Meshy-class systems also use large proprietary sets. |
-| Conditioning images | Textured, varied lighting, many views per asset | Built-in renderer is untextured normal shading (smoke tests). Production needs Blender renders with PBR materials, HDRIs and background removal on real photos, or the model will not transfer to real inputs. |
+| Conditioning images | Textured, varied lighting, many views per asset | Now produced by `ingest` (Blender PBR). Still needed: HDRI variety, background removal on real photos at inference, and checking the renders match your target input style. |
 | Compute | VAE: days on 8×A100-class; flow: 1–3 weeks on 8–64 GPUs for `base`/`large` | Free Colab/Kaggle GPUs run `tiny` only. |
 | Texturing | A separate PBR texture model (multiview diffusion + baking) | Today texturing is Claude's heat-map plan → procedural bake, not a learned texture generator. |
 | Evaluation | Held-out set + blind human A/B vs. a reference | Metrics in `evaluate.py` are necessary, not sufficient. Release-gate thresholds are starting suggestions. |
