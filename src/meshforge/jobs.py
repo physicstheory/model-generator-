@@ -33,7 +33,9 @@ def _write_status(asset_id: str, /, **kw) -> dict:
         p = _dir(asset_id) / "status.json"
         cur = json.loads(p.read_text()) if p.exists() else {"asset_id": asset_id}
         cur.update(kw, updated=time.time())
-        p.write_text(json.dumps(cur, indent=2))
+        tmp = p.with_name(f"status.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(cur, indent=2))
+        tmp.replace(p)  # atomic: concurrent readers (UI polling, MCP) never see a half-written file
         return cur
 
 
