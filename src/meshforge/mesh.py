@@ -211,16 +211,24 @@ def write_stl(mesh: Mesh, path: str | Path, scale_to_mm: float = 1.0) -> None:
             fh.write(struct.pack("<12fH", *nn, *t.reshape(-1), 0))
 
 
-def read_obj(path: str | Path) -> Mesh:
-    verts, faces = [], []
+def read_obj(path: str | Path, with_uv: bool = False) -> Mesh:
+    """Reads triangles/polygons (fan-triangulated). with_uv=True also returns per-corner UVs when every corner has one."""
+    verts, vts, faces, fuv = [], [], [], []
     for line in Path(path).read_text().splitlines():
         p = line.split()
         if not p:
             continue
         if p[0] == "v":
             verts.append([float(x) for x in p[1:4]])
+        elif p[0] == "vt":
+            vts.append([float(x) for x in p[1:3]])
         elif p[0] == "f":
-            idx = [int(t.split("/")[0]) - 1 for t in p[1:]]
-            for k in range(1, len(idx) - 1):
-                faces.append((idx[0], idx[k], idx[k + 1]))
-    return Mesh(verts, faces)
+            idx = [t.split("/") for t in p[1:]]
+            vi = [int(t[0]) - 1 for t in idx]
+            ti = [int(t[1]) - 1 if len(t) > 1 and t[1] else -1 for t in idx]
+            for k in range(1, len(vi) - 1):
+                faces.append((vi[0], vi[k], vi[k + 1])); fuv.append((ti[0], ti[k], ti[k + 1]))
+    m = Mesh(verts, faces)
+    if with_uv and vts and fuv and min(min(f) for f in fuv) >= 0:
+        m.uvs = np.array(vts)[np.array(fuv)]
+    return m

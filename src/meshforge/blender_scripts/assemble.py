@@ -36,6 +36,11 @@ def make_material(name, tex):
         nt.links.new(img(tex["roughness"], True).outputs["Color"], bsdf.inputs["Roughness"])
     if tex.get("metallic"):
         nt.links.new(img(tex["metallic"], True).outputs["Color"], bsdf.inputs["Metallic"])
+    if tex.get("normal"):  # tangent-space (OpenGL) normal map
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nm.inputs["Strength"].default_value = 1.0
+        nt.links.new(img(tex["normal"], True).outputs["Color"], nm.inputs["Color"])
+        nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
     return mat
 
 

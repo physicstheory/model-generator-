@@ -82,12 +82,12 @@ function heatCanvas(ascii) {
 async function applyMode() {
   if (!meshObj) return;
   const st = S.st, flags = st?.flags || {}, t = `?t=${S.stamp}`;
-  const mat = meshObj.material; ["map", "roughnessMap", "metalnessMap"].forEach((k) => { mat[k] = null; });
+  const mat = meshObj.material; ["map", "roughnessMap", "metalnessMap", "normalMap"].forEach((k) => { mat[k] = null; });
   mat.wireframe = false; mat.color.set(0xffffff); mat.roughness = 0.6; mat.metalness = 0; mat.emissive.set(0x000000); mat.emissiveMap = null;
   if (S.mode === "shaded" || S.mode === "wire") {
     if (flags.textured) {
-      const [a, r, m] = await Promise.all(["albedo", "roughness", "metallic"].map((n, i) => loadTex(`/api/assets/${S.id}/files/${n}.png${t}`, i === 0)));
-      if (a) { mat.map = a; mat.roughnessMap = r; mat.metalnessMap = m; mat.roughness = 1; mat.metalness = 1; }
+      const [a, r, m, nrm] = await Promise.all(["albedo", "roughness", "metallic", "normal"].map((n, i) => loadTex(`/api/assets/${S.id}/files/${n}.png${t}`, i === 0)));
+      if (a) { mat.map = a; mat.roughnessMap = r; mat.metalnessMap = m; mat.normalMap = nrm; mat.roughness = 1; mat.metalness = 1; if (nrm) mat.normalScale.set(1, 1); }
     } else { mat.color.set(0xb9bfd8); mat.roughness = 0.55; }
     wireObj.visible = S.mode === "wire";
   } else if (S.mode === "heat") {

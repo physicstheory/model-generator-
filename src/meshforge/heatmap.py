@@ -12,7 +12,7 @@ import numpy as np
 
 from .mesh import Mesh
 from .topology import curvature_proxy
-from .uv import box_unwrap
+from .uv import unwrap
 
 RAMP = " .:-=+*#%@"  # low -> high
 
@@ -90,7 +90,7 @@ def _regions(mesh: Mesh, ch: dict[str, np.ndarray], res: int) -> list[dict]:
 def build_heatmap(mesh: Mesh, channels: list[str] | None = None, resolution: int = 32) -> dict:
     """Return a JSON-able heat map. resolution is the glyph grid size (16-64 is readable)."""
     if mesh.uvs is None:
-        mesh = box_unwrap(mesh)
+        mesh = unwrap(mesh)
     chs = compute_channels(mesh)
     wanted = [c for c in (channels or CHANNELS) if c in chs]
     resolution = int(np.clip(resolution, 8, 96))

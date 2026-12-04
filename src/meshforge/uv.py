@@ -30,3 +30,21 @@ def box_unwrap(mesh: Mesh, padding: float = 0.01) -> Mesh:
     out = Mesh(mesh.vertices, mesh.faces, uvs, dict(mesh.meta))
     out.meta["uv_layout"] = "box_3x2_atlas"
     return out
+
+
+def xatlas_unwrap(mesh: Mesh) -> Mesh:
+    """Chart-based unwrap + atlas packing (xatlas). Keeps the ORIGINAL vertex order, so skin weights stay valid;
+    only per-corner UVs are new. Far less stretch and wasted space than box projection."""
+    import xatlas
+    vmap, idx, uvs = xatlas.parametrize(mesh.vertices.astype(np.float32), mesh.faces.astype(np.uint32))
+    out = Mesh(mesh.vertices, vmap[idx].astype(np.int64), uvs[idx].astype(np.float64), dict(mesh.meta))
+    out.meta["uv_layout"] = "xatlas"
+    return out
+
+
+def unwrap(mesh: Mesh) -> Mesh:
+    """Best available unwrap: xatlas when installed, else box projection."""
+    try:
+        return xatlas_unwrap(mesh)
+    except ImportError:
+        return box_unwrap(mesh)

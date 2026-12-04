@@ -9,7 +9,6 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 
 from . import blender_bridge, finishing, jobs
-from .texturing import bake_plan
 from .topology import PROFILES
 
 mcp = MCPServer(
@@ -59,14 +58,13 @@ def get_texture_heatmap(asset_id: str, channels: list[str] | None = None, resolu
 
 
 @mcp.tool()
-def apply_texture_plan(asset_id: str, plan: dict, size: int = 512) -> dict:
-    """Bake a texture plan into albedo/roughness/metallic PNGs.
-    plan = {"base": {"color":[r,g,b],"roughness":0.6,"metallic":0},
-            "zones": {"exposed_top": {...}, "crevice": {...}, "edge_wear": {...}, "flat_body": {...}}}"""
-    out = Path(jobs.DATA / asset_id).resolve()
-    maps = bake_plan(jobs.load_mesh(asset_id), plan, out, size=int(min(max(size, 64), 4096)))
-    jobs.save_texture_plan(asset_id, plan)
-    return {"maps": maps}
+def apply_texture_plan(asset_id: str, plan: dict, size: int = 1024) -> dict:
+    """Bake a texture plan into a full PBR set (albedo, normal, roughness, metallic, ao, height; up to 4096px).
+    plan = {"material": "wood|metal|stone|leather|fabric|plastic|painted|concrete|generic",   # procedural detail model
+            "base": {"color":[r,g,b],"roughness":0.6,"metallic":0},
+            "zones": {"exposed_top": {...}, "crevice": {...}, "edge_wear": {...}},          # each {"color","roughness","metallic"}
+            "detail": {"scale":1.0,"wear":0.5,"dirt":0.5,"relief":1.0}}                        # optional knobs"""
+    return {"maps": finishing.texture(asset_id, plan=plan, size=size)["maps"]}
 
 
 @mcp.tool()
@@ -88,6 +86,12 @@ def get_asset_package(asset_id: str) -> dict:
 def auto_texture(asset_id: str, style: str = "painted", size: int = 512) -> dict:
     """Bake a preset material style (wood|metal|stone|painted|fabric|plastic|leather|gold) with wear/crevice zones."""
     return finishing.texture(asset_id, style=style, size=size)
+
+
+@mcp.tool()
+def build_lods(asset_id: str) -> dict:
+    """Write an LOD chain (lod0..lod3 = 100%/50%/25%/10% triangles) as OBJ files and return triangle counts."""
+    return finishing.lods(asset_id)
 
 
 @mcp.tool()

@@ -12,19 +12,22 @@ import numpy as np
 
 from . import blender_bridge, jobs, rigging
 from .heatmap import build_heatmap
-from .mesh import write_obj
+from .mesh import read_obj, write_obj
 from .texturing import bake_plan
-from .uv import box_unwrap
+from .topology import LOD_RATIOS, make_lods
+from .uv import unwrap
 
 STYLES = {  # zone colours are RGB 0-255; same zone vocabulary as the heat map
-    "wood": {"base": {"color": [139, 94, 60], "roughness": 0.75, "metallic": 0.0}, "zones": {"exposed_top": {"color": [165, 120, 80]}, "crevice": {"color": [70, 45, 28], "roughness": 0.95}, "edge_wear": {"color": [196, 160, 120], "roughness": 0.6}}},
-    "metal": {"base": {"color": [150, 154, 160], "roughness": 0.4, "metallic": 1.0}, "zones": {"exposed_top": {"color": [175, 178, 184]}, "crevice": {"color": [60, 62, 66], "roughness": 0.85, "metallic": 0.6}, "edge_wear": {"color": [215, 217, 222], "roughness": 0.2}}},
-    "stone": {"base": {"color": [128, 126, 120], "roughness": 0.9, "metallic": 0.0}, "zones": {"exposed_top": {"color": [110, 128, 90]}, "crevice": {"color": [55, 54, 50], "roughness": 1.0}, "edge_wear": {"color": [170, 168, 160]}}},
-    "painted": {"base": {"color": [196, 60, 52], "roughness": 0.5, "metallic": 0.0}, "zones": {"crevice": {"color": [90, 28, 24], "roughness": 0.8}, "edge_wear": {"color": [190, 190, 185], "roughness": 0.35, "metallic": 0.7}}},
-    "fabric": {"base": {"color": [70, 90, 140], "roughness": 0.95, "metallic": 0.0}, "zones": {"crevice": {"color": [35, 45, 75]}, "exposed_top": {"color": [95, 115, 165]}}},
-    "plastic": {"base": {"color": [235, 235, 238], "roughness": 0.35, "metallic": 0.0}, "zones": {"crevice": {"color": [170, 170, 175], "roughness": 0.6}}},
-    "leather": {"base": {"color": [96, 58, 36], "roughness": 0.6, "metallic": 0.0}, "zones": {"edge_wear": {"color": [150, 105, 75], "roughness": 0.5}, "crevice": {"color": [50, 30, 20]}}},
-    "gold": {"base": {"color": [212, 175, 55], "roughness": 0.3, "metallic": 1.0}, "zones": {"crevice": {"color": [110, 85, 25], "roughness": 0.7}, "edge_wear": {"color": [245, 220, 130], "roughness": 0.15}}},
+    "wood": {"material": "wood", "base": {"color": [139, 94, 60], "roughness": 0.75, "metallic": 0.0}, "zones": {"exposed_top": {"color": [165, 120, 80]}, "crevice": {"color": [70, 45, 28], "roughness": 0.95}, "edge_wear": {"color": [196, 160, 120], "roughness": 0.6}}},
+    "metal": {"material": "metal", "base": {"color": [150, 154, 160], "roughness": 0.4, "metallic": 1.0}, "zones": {"exposed_top": {"color": [175, 178, 184]}, "crevice": {"color": [60, 62, 66], "roughness": 0.85, "metallic": 0.6}, "edge_wear": {"color": [215, 217, 222], "roughness": 0.2}}},
+    "stone": {"material": "stone", "base": {"color": [128, 126, 120], "roughness": 0.9, "metallic": 0.0}, "zones": {"exposed_top": {"color": [110, 128, 90]}, "crevice": {"color": [55, 54, 50], "roughness": 1.0}, "edge_wear": {"color": [170, 168, 160]}}},
+    "painted": {"material": "painted", "base": {"color": [196, 60, 52], "roughness": 0.5, "metallic": 0.0}, "zones": {"crevice": {"color": [90, 28, 24], "roughness": 0.8}, "edge_wear": {"color": [190, 190, 185], "roughness": 0.35, "metallic": 0.7}}},
+    "fabric": {"material": "fabric", "base": {"color": [70, 90, 140], "roughness": 0.95, "metallic": 0.0}, "zones": {"crevice": {"color": [35, 45, 75]}, "exposed_top": {"color": [95, 115, 165]}}},
+    "plastic": {"material": "plastic", "base": {"color": [235, 235, 238], "roughness": 0.35, "metallic": 0.0}, "zones": {"crevice": {"color": [170, 170, 175], "roughness": 0.6}}},
+    "leather": {"material": "leather", "base": {"color": [96, 58, 36], "roughness": 0.6, "metallic": 0.0}, "zones": {"edge_wear": {"color": [150, 105, 75], "roughness": 0.5}, "crevice": {"color": [50, 30, 20]}}},
+    "concrete": {"material": "concrete", "base": {"color": [140, 138, 134], "roughness": 0.9, "metallic": 0.0}, "zones": {"crevice": {"color": [60, 58, 55], "roughness": 1.0}, "exposed_top": {"color": [120, 130, 110]}}},
+    "rusted_iron": {"material": "metal", "base": {"color": [96, 92, 90], "roughness": 0.65, "metallic": 1.0}, "detail": {"wear": 0.8, "dirt": 0.9, "scale": 1.2}, "zones": {"crevice": {"color": [110, 52, 28], "roughness": 0.95, "metallic": 0.1}, "edge_wear": {"color": [170, 172, 176], "roughness": 0.3, "metallic": 1.0}, "exposed_top": {"color": [128, 64, 34]}}},
+    "gold": {"material": "metal", "base": {"color": [212, 175, 55], "roughness": 0.3, "metallic": 1.0}, "zones": {"crevice": {"color": [110, 85, 25], "roughness": 0.7}, "edge_wear": {"color": [245, 220, 130], "roughness": 0.15}}},
 }
 
 
@@ -40,17 +43,22 @@ def _require_done(asset_id: str) -> dict:
 
 
 def textured_mesh(asset_id: str):
-    """The UV-unwrapped mesh used for baking, rigging and export (deterministic, so UVs/weights/vertex order always agree)."""
+    """The UV-unwrapped mesh used for baking, rigging and export. The unwrap is computed once and cached in
+    textured.obj (same vertex order as model.obj), so UVs, textures and skin weights always agree."""
     _require_done(asset_id)
-    m = box_unwrap(jobs.load_mesh(asset_id))
-    p = _d(asset_id) / "textured.obj"
-    if not p.exists():
-        write_obj(m, p)
+    d = _d(asset_id)
+    p = d / "textured.obj"
+    if p.exists():
+        m = read_obj(p, with_uv=True)
+        if m.uvs is not None:
+            return m
+    m = unwrap(jobs.load_mesh(asset_id))
+    write_obj(m, p)
     return m
 
 
 # -- texturing ----------------------------------------------------------------------------
-def texture(asset_id: str, plan: dict | None = None, style: str | None = None, size: int = 512) -> dict:
+def texture(asset_id: str, plan: dict | None = None, style: str | None = None, size: int = 1024) -> dict:
     if plan is None:
         if style not in STYLES:
             raise ValueError(f"give a plan, or style in {sorted(STYLES)}")
@@ -64,6 +72,20 @@ def texture(asset_id: str, plan: dict | None = None, style: str | None = None, s
 
 def has_textures(asset_id: str) -> bool:
     return all((_d(asset_id) / f"{n}.png").exists() for n in ("albedo", "roughness", "metallic"))
+
+
+# -- LODs ---------------------------------------------------------------------------------------
+def lods(asset_id: str, ratios=LOD_RATIOS) -> dict:
+    """LOD chain as OBJ files (lod0 = full). Rigged LOD GLBs are not generated: transfer weights in your engine/DCC."""
+    m = jobs.load_mesh(asset_id)
+    d = _d(asset_id)
+    out = {}
+    for i, lm in enumerate(make_lods(m, ratios)):
+        write_obj(lm, d / f"lod{i}.obj")
+        out[f"lod{i}"] = {"triangles": int(len(lm.faces)), "ratio": ratios[i], "file": str(d.resolve() / f"lod{i}.obj")}
+    (d / "lods.json").write_text(json.dumps(out, indent=1))
+    jobs._write_status(asset_id, lods=out)
+    return out
 
 
 # -- rigging ------------------------------------------------------------------------------
@@ -107,7 +129,7 @@ def finalize(asset_id: str, fbx: bool = False, timeout: int = 600) -> dict:
     if fbx:
         cfg["outputs"]["fbx"] = str(d / "final.fbx")
     if has_textures(asset_id):
-        cfg["textures"] = {n: str(d / f"{n}.png") for n in ("albedo", "roughness", "metallic")}
+        cfg["textures"] = {n: str(d / f"{n}.png") for n in ("albedo", "roughness", "metallic", "normal") if (d / f"{n}.png").exists()}
     if (d / "rig.json").exists() and (d / "weights.npz").exists():
         z = np.load(d / "weights.npz")
         cfg["blueprint"] = json.loads((d / "rig.json").read_text())
@@ -198,5 +220,9 @@ def create_asset(prompt: str, profile: str = "game_prop", style: str = "painted"
         out["steps"]["finalize"] = "final.glb"
     except Exception as e:
         out["steps"]["finalize"] = f"skipped: {str(e)[:160]}"
+    try:
+        out["steps"]["lods"] = {k: v["triangles"] for k, v in lods(aid).items()}
+    except Exception as e:
+        out["steps"]["lods"] = f"skipped: {str(e)[:120]}"
     out["package"] = package(aid)
     return out

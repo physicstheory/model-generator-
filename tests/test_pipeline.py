@@ -30,7 +30,7 @@ def test_end_to_end_game_and_print_and_texture():
     a = jobs.submit_generate("a wooden barrel", "game_prop")
     s = jobs.wait(a, 60)
     assert s["state"] == "done", s
-    assert s["stats"]["triangles"] <= 8000
+    assert s["stats"]["triangles"] <= 15000
     from meshforge.texturing import bake_plan
     from pathlib import Path
     maps = bake_plan(jobs.load_mesh(a), {"base": {"color": [120, 80, 40]}, "zones": {"edge_wear": {"color": [200, 200, 200], "metallic": 1}}}, Path(jobs.DATA) / a, 64)
@@ -45,3 +45,14 @@ def test_mcp_tools_registered():
     from meshforge.server import mcp
     names = {t.name for t in asyncio.run(mcp.list_tools())}
     assert {"generate_model", "get_texture_heatmap", "apply_texture_plan"} <= names
+
+
+def test_subdivide_preserves_shape_and_budget():
+    from meshforge.topology import refine_to_budget, subdivide, make_lods
+    b = M.box((1, 1, 1), 2)
+    s = subdivide(b, 2)
+    assert len(s.faces) == len(b.faces) * 16 and s.is_watertight() and abs(s.volume() - b.volume()) < 1e-9
+    r = refine_to_budget(b, 20000)
+    assert 8000 < len(r.faces) <= 20000
+    lods = make_lods(r)
+    assert [len(x.faces) for x in lods] == sorted((len(x.faces) for x in lods), reverse=True)

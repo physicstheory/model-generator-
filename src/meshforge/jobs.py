@@ -14,7 +14,7 @@ from . import blender_bridge
 from .backends import get_backend
 from .heatmap import build_heatmap
 from .mesh import Mesh, read_obj, write_obj, write_stl
-from .topology import PROFILES, decimate_cluster, fix_for_print
+from .topology import PROFILES, fix_for_print, refine_to_budget
 from .uv import box_unwrap
 
 DATA = Path(os.environ.get("MESHFORGE_DATA", "meshforge_data"))
@@ -96,7 +96,7 @@ def _run(asset_id, prompt, profile, image_b64, seed, formats):
             if prof.watertight:
                 mesh, rep = fix_for_print(mesh); _write_status(asset_id, print_report=rep)
             else:
-                mesh = box_unwrap(decimate_cluster(mesh, prof.target_tris))
+                mesh = refine_to_budget(mesh, prof.target_tris)
             write_obj(mesh, d / "model.obj")
             if "stl" in formats:
                 write_stl(mesh, d / "model.stl", scale_to_mm=100.0)
@@ -118,8 +118,8 @@ def wait(asset_id: str, timeout: float = 120) -> dict:
 
 
 def heatmap(asset_id: str, channels: list[str] | None, resolution: int) -> dict:
-    m = load_mesh(asset_id)
-    return build_heatmap(box_unwrap(m), channels, resolution)
+    from . import finishing  # the heat map must live on the same UVs the textures are baked on
+    return build_heatmap(finishing.textured_mesh(asset_id), channels, resolution)
 
 
 def save_texture_plan(asset_id: str, plan: dict) -> str:

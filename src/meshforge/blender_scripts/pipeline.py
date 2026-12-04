@@ -30,6 +30,14 @@ def main():
         except Exception as e:  # quadriflow fails on non-manifold input
             print("quadriflow failed, falling back to decimate:", e)
     cur = len(obj.data.polygons) * 2
+    if cur < 0.6 * target:  # below budget: simple (shape-preserving) subdivision up to the target
+        import math
+        levels = int(math.floor(math.log(target / max(cur, 1), 4) + 0.35))
+        if levels > 0:
+            mod = obj.modifiers.new("sub", "SUBSURF")
+            mod.subdivision_type = "SIMPLE"; mod.levels = levels; mod.render_levels = levels
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+        cur = len(obj.data.polygons) * 2
     if cur > target:
         mod = obj.modifiers.new("dec", "DECIMATE")
         mod.ratio = max(target / cur, 0.01)

@@ -24,11 +24,45 @@ class Profile:
 
 
 PROFILES: dict[str, Profile] = {
-    "aaa_hero": Profile("aaa_hero", 60000, True, False, "per-material, 0.5% padding", "Hero characters/props; subdivision-friendly quads, LOD0"),
-    "game_prop": Profile("game_prop", 8000, True, False, "single atlas, 2px padding", "Environment props; LOD0"),
-    "mobile": Profile("mobile", 1500, False, False, "single atlas", "Mobile / low-end; triangles ok"),
-    "print_3d": Profile("print_3d", 150000, False, True, "none", "Watertight, manifold, mm units, min-wall checked"),
+    "aaa_hero": Profile("aaa_hero", 150000, True, False, "per-material 2k-4k sets, 0.5% padding", "Hero characters / key assets, LOD0 (typical current-gen hero budget 100-200k tris); subdivision-friendly quads, 2k-4k PBR"),
+    "aaa_prop": Profile("aaa_prop", 50000, True, False, "single 2k-4k set, 0.5% padding", "Hero props / weapons / vehicles-parts, LOD0; 2k-4k PBR with normal detail"),
+    "game_prop": Profile("game_prop", 15000, True, False, "single atlas, 2px padding", "Environment props; LOD0"),
+    "mobile": Profile("mobile", 2500, False, False, "single atlas", "Mobile / low-end; triangles ok"),
+    "print_3d": Profile("print_3d", 300000, False, True, "none", "Watertight, manifold, mm units"),
 }
+LOD_RATIOS = (1.0, 0.5, 0.25, 0.1)
+
+
+def subdivide(mesh: Mesh, levels: int = 1) -> Mesh:
+    """Midpoint (1->4) subdivision with shared edge vertices. Preserves the shape exactly; use for hitting a triangle
+    budget before detail (displacement / sculpt / normal bake) is added. Not a smoothing scheme."""
+    v, f = mesh.vertices, mesh.faces
+    for _ in range(levels):
+        e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+        e.sort(axis=1)
+        uniq, inv = np.unique(e, axis=0, return_inverse=True)
+        inv = inv.reshape(-1)
+        mid = (v[uniq[:, 0]] + v[uniq[:, 1]]) / 2
+        n = len(f); m01, m12, m20 = (len(v) + inv[:n], len(v) + inv[n : 2 * n], len(v) + inv[2 * n :])
+        v = np.vstack([v, mid])
+        a, b, c = f[:, 0], f[:, 1], f[:, 2]
+        f = np.concatenate([np.stack([a, m01, m20], 1), np.stack([m01, b, m12], 1), np.stack([m20, m12, c], 1), np.stack([m01, m12, m20], 1)])
+    return Mesh(v, f, None, dict(mesh.meta))
+
+
+def refine_to_budget(mesh: Mesh, target_tris: int) -> Mesh:
+    """Bring a mesh to ~target_tris: subdivide up when far below the budget, cluster-decimate down when above."""
+    n = len(mesh.faces)
+    if n < 0.6 * target_tris:
+        levels = int(np.floor(np.log(target_tris / n) / np.log(4) + 0.35))
+        if levels > 0:
+            mesh = subdivide(mesh, levels)
+    return decimate_cluster(mesh, target_tris) if len(mesh.faces) > target_tris else mesh
+
+
+def make_lods(mesh: Mesh, ratios=LOD_RATIOS) -> list[Mesh]:
+    base = len(mesh.faces)
+    return [mesh if r >= 1 else decimate_cluster(mesh, max(int(base * r), 64)) for r in ratios]
 
 
 def curvature_proxy(mesh: Mesh) -> np.ndarray:
