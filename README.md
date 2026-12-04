@@ -7,6 +7,15 @@ Claude ──MCP──▶ meshforge-mcp ──▶ generator backend ──▶ to
                                    (GPU worker)           ──▶ UV ──▶ heat map ──▶ texture plan ──▶ PBR PNGs
 ```
 
+## Web interface
+```bash
+meshforge-ui            # http://127.0.0.1:8080  (set MESHFORGE_UI_HOST to expose; it can run Blender and write files, so keep it on loopback or behind auth)
+```
+3D viewport (shaded / wire / heat map / UV / skeleton), generate with optional autopilot, texture presets and per-zone editor with heat-map preview, rig proposal with editable joints, one-click textured + rigged GLB, downloads, and **Copy full file for Claude**. The UI and the MCP server share `MESHFORGE_DATA`, so assets Claude builds appear in the UI and vice versa.
+
+## Claude can finish an asset on its own
+`create_asset` runs generate → preset texture → rig proposal → textured, rigged GLB → package. `get_asset_package` returns the whole file in one call (stats, heat maps, material zones, rig blueprint, what is missing, how-to). Claude can then refine with `apply_texture_plan` and `apply_rig_blueprint` and call `finalize_asset`. The MCP prompt `finish_asset` spells out the loop. The rig is a proportion-derived proposal for rest-pose assets (biped, quadruped, prop, chain) with side-aware skin weights; verify it before shipping. No animations are generated.
+
 ## MCP tools
 | tool | purpose |
 |---|---|
@@ -14,6 +23,8 @@ Claude ──MCP──▶ meshforge-mcp ──▶ generator backend ──▶ to
 | `wait_for_model` / `get_model` / `list_models` | status, stats, file paths (GLB/OBJ/STL/FBX) |
 | `get_texture_heatmap(asset_id, channels?, resolution?)` | copyable UV-space ASCII grids (curvature, ao, height, up_facing, edge_wear) + suggested material zones |
 | `apply_texture_plan(asset_id, plan)` | Claude's per-zone PBR values → albedo/roughness/metallic PNGs |
+| `create_asset` / `get_asset_package` | one-shot autopilot / the whole file for Claude |
+| `auto_texture`, `get_rig_blueprint`, `apply_rig_blueprint`, `finalize_asset` | presets, skeleton proposal + edit, textured+rigged GLB |
 | `service_info` | backend, Blender path, profiles |
 
 Profiles: `aaa_hero` (~60k tris, quads), `game_prop` (~8k), `mobile` (~1.5k), `print_3d` (watertight, STL in mm).

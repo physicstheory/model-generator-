@@ -20,17 +20,32 @@ CHANNELS = ("curvature", "ao", "height", "up_facing", "edge_wear")
 
 
 def _rasterize(mesh: Mesh, face_vals: np.ndarray, res: int) -> tuple[np.ndarray, np.ndarray]:
-    """Per-face value splat into a res x res grid by barycentric sampling."""
+    """Per-face value splat into a res x res grid. Sampling density adapts to each face's size in texels,
+    so large faces are fully covered (no speckle) and tiny ones stay cheap."""
     grid = np.zeros((res, res)); cover = np.zeros((res, res), dtype=bool)
-    k = 4  # samples per face edge
-    bary = np.array([(i / k, j / k, 1 - i / k - j / k) for i in range(k + 1) for j in range(k + 1 - i)])
-    pts = np.einsum("sb,fbc->fsc", bary, mesh.uvs)  # (F,S,2)
-    ix = np.clip((pts[..., 0] * res).astype(int), 0, res - 1)
-    iy = np.clip((pts[..., 1] * res).astype(int), 0, res - 1)
-    vals = np.broadcast_to(face_vals[:, None], ix.shape)
-    np.maximum.at(grid, (iy, ix), vals)
-    cover[iy, ix] = True
+    uv = mesh.uvs
+    e = np.maximum.reduce([np.linalg.norm(uv[:, a] - uv[:, b], axis=1) for a, b in ((0, 1), (1, 2), (2, 0))]) * res
+    ks = np.clip(np.ceil(e * 1.5).astype(int), 1, 64)
+    for k in np.unique(ks):
+        f = np.nonzero(ks == k)[0]
+        bary = np.array([(i / k, j / k, 1 - i / k - j / k) for i in range(k + 1) for j in range(k + 1 - i)])
+        pts = np.einsum("sb,fbc->fsc", bary, uv[f])
+        ix = np.clip((pts[..., 0] * res).astype(int), 0, res - 1)
+        iy = np.clip((pts[..., 1] * res).astype(int), 0, res - 1)
+        np.maximum.at(grid, (iy, ix), np.broadcast_to(face_vals[f][:, None], ix.shape))
+        cover[iy, ix] = True
     return grid, cover
+
+
+def smooth_faces(mesh: Mesh, vals: np.ndarray, iters: int = 3) -> np.ndarray:
+    """Face -> vertex (area weighted) -> face averaging. Removes per-triangle noise that decimated meshes produce."""
+    a = mesh.face_areas()
+    for _ in range(iters):
+        acc = np.zeros(len(mesh.vertices)); w = np.zeros(len(mesh.vertices))
+        for i in range(3):
+            np.add.at(acc, mesh.faces[:, i], vals * a); np.add.at(w, mesh.faces[:, i], a)
+        vals = (acc / np.maximum(w, 1e-12))[mesh.faces].mean(1)
+    return vals
 
 
 def compute_channels(mesh: Mesh) -> dict[str, np.ndarray]:
@@ -45,7 +60,8 @@ def compute_channels(mesh: Mesh) -> dict[str, np.ndarray]:
     # AO proxy: low, concave (high curvature) and downward-facing areas are occluded
     ao = np.clip(1.0 - (0.5 * curv / max(curv.max(), 1e-9) + 0.25 * (1 - height) + 0.25 * (1 - np.abs(fn[:, 1]))) * 1.2, 0, 1)
     wear = np.clip(curv / max(np.percentile(curv, 95), 1e-9), 0, 1)
-    return {"curvature": np.clip(curv / max(curv.max(), 1e-9), 0, 1), "ao": ao, "height": height, "up_facing": up, "edge_wear": wear}
+    sm = lambda v: np.clip(smooth_faces(mesh, v, 3), 0, 1)
+    return {"curvature": sm(np.clip(curv / max(curv.max(), 1e-9), 0, 1)), "ao": sm(ao), "height": height, "up_facing": up, "edge_wear": sm(wear)}
 
 
 def _glyphs(grid: np.ndarray, cover: np.ndarray) -> str:

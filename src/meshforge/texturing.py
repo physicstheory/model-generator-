@@ -20,6 +20,25 @@ ZONES = {
 }  # later entries override earlier ones, matching heatmap.py's priority
 
 
+def _bleed(img: np.ndarray, cover: np.ndarray, iters: int = 12) -> np.ndarray:
+    """Extend covered texels outward (dilation) so mipmapping/filtering never pulls in black or flat-fill seams."""
+    img, cover = img.copy(), cover.copy()
+    for _ in range(iters):
+        if cover.all():
+            break
+        acc = np.zeros_like(img); cnt = np.zeros(cover.shape)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                c = np.roll(cover, (dy, dx), (0, 1)); v = np.roll(img, (dy, dx), (0, 1))
+                acc += np.where(c[..., None] if img.ndim == 3 else c, v, 0); cnt += c
+        new = (~cover) & (cnt > 0)
+        img = np.where(new[..., None] if img.ndim == 3 else new, acc / np.maximum(cnt, 1)[..., None] if img.ndim == 3 else acc / np.maximum(cnt, 1), img)
+        cover |= new
+    if not cover.all() and cover.any():
+        img = np.where(cover[..., None] if img.ndim == 3 else cover, img, img[cover].mean(0))
+    return img
+
+
 def write_png(path: Path, rgb: np.ndarray) -> None:
     a = np.clip(rgb, 0, 255).astype(np.uint8)
     h, w = a.shape[:2]
@@ -62,8 +81,6 @@ def bake_plan(mesh: Mesh, plan: dict, out_dir: Path, size: int = 512) -> dict:
             g, cover = _rasterize(mesh, vals[:, k] if vals.ndim == 2 else vals, size)
             chans.append(g); cover_all = cover
         img = np.stack(chans, -1) if len(chans) > 1 else chans[0]
-        # fill unused texels with the mean of used ones to avoid black seams under mipmapping
-        fill = img[cover_all].mean(0) if cover_all.any() else 0
-        img = np.where(cover_all[..., None] if img.ndim == 3 else cover_all, img, fill)
+        img = _bleed(img, cover_all)
         p = out_dir / f"{name}.png"; write_png(p, img); maps[name] = str(p)
     return maps

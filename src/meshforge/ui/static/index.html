@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MeshForge</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">{"imports":{"three":"/static/vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo"></span><b>MeshForge</b><span class="tag">3D asset studio</span></div>
+  <div class="chips" id="chips"></div>
+  <button class="btn ghost" id="copyPkg" title="Copies the complete asset package (stats, heat maps, rig blueprint, guide) as JSON for Claude">Copy full file for Claude</button>
+</header>
+
+<main class="layout">
+  <aside class="panel left">
+    <section class="card gen">
+      <h3>Generate</h3>
+      <textarea id="prompt" rows="3" placeholder="Describe an asset… e.g. “weathered wooden treasure chest with iron bands”"></textarea>
+      <div class="seg" id="profile">
+        <button data-v="aaa_hero">AAA hero</button><button data-v="game_prop" class="on">Game prop</button><button data-v="mobile">Mobile</button><button data-v="print_3d">3D print</button>
+      </div>
+      <label class="check"><input type="checkbox" id="auto" checked><span>Autopilot: texture + rig + export</span></label>
+      <div class="row" id="autoOpts">
+        <select id="genStyle"></select>
+        <select id="genRig"><option value="auto">Rig: auto</option><option value="biped">Biped</option><option value="quadruped">Quadruped</option><option value="prop">Prop</option><option value="chain">Chain</option><option value="none">No rig</option></select>
+      </div>
+      <button class="btn primary wide" id="go">Generate</button>
+    </section>
+    <section class="card grow">
+      <h3>Library <span class="count" id="count"></span></h3>
+      <div id="list" class="list"></div>
+    </section>
+  </aside>
+
+  <section class="stage">
+    <div id="viewport"></div>
+    <div class="toolbar" id="toolbar">
+      <button data-mode="shaded" class="on">Shaded</button><button data-mode="wire">Wire</button><button data-mode="heat">Heat map</button><button data-mode="uv">UV</button>
+      <span class="sep"></span><button id="tSkel" title="Show skeleton">Skeleton</button><button id="tReset">Reset view</button>
+    </div>
+    <div class="hud" id="hud"></div>
+    <div class="empty" id="empty"><div class="orb"></div><p>Generate an asset or pick one from the library</p></div>
+    <div class="busy" id="busy"><div class="spin"></div><span id="busyMsg">Working…</span></div>
+  </section>
+
+  <aside class="panel right">
+    <nav class="tabs" id="tabs"><button data-tab="overview" class="on">Overview</button><button data-tab="texture">Texture</button><button data-tab="rig">Rig</button><button data-tab="export">Export</button></nav>
+    <div class="tab on" id="tab-overview"></div>
+    <div class="tab" id="tab-texture">
+      <div class="card"><h3>Style presets</h3><div class="chipset" id="styles"></div></div>
+      <div class="card"><h3>Material zones</h3><div id="zones"></div>
+        <button class="btn primary wide" id="bake">Bake texture</button></div>
+      <div class="card"><h3>Heat map <span class="hint">UV space, copyable by Claude</span></h3>
+        <div class="seg small" id="hmCh"></div><canvas id="hmCanvas" width="256" height="170"></canvas></div>
+    </div>
+    <div class="tab" id="tab-rig">
+      <div class="card"><h3>Skeleton</h3>
+        <div class="row"><select id="archetype"><option value="">Auto-detect</option><option value="biped">Biped</option><option value="quadruped">Quadruped</option><option value="prop">Prop</option><option value="chain">Chain</option></select>
+        <button class="btn" id="propose">Propose</button></div>
+        <p class="note" id="rigNote">A proposal from proportions. Check hands, feet and head sit inside the mesh, then apply.</p>
+        <div id="joints" class="joints"></div>
+        <button class="btn primary wide" id="applyRig" disabled>Apply rig &amp; skin weights</button></div>
+    </div>
+    <div class="tab" id="tab-export">
+      <div class="card"><h3>Final asset</h3><p class="note">Builds a single GLB with PBR textures, armature and skin weights (needs Blender).</p>
+        <button class="btn primary wide" id="finalize">Finalize textured + rigged GLB</button></div>
+      <div class="card"><h3>Files</h3><div id="files" class="files"></div></div>
+    </div>
+  </aside>
+</main>
+<div class="toasts" id="toasts"></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

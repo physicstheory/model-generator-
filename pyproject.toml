@@ -13,6 +13,7 @@ train = ["torch>=2.3", "scikit-image", "pillow", "trimesh", "transformers", "dif
 meshforge-mcp = "meshforge.server:main"
 meshforge-worker = "meshforge.worker_app:main"
 meshforge-train = "meshforge.train.cli:main"
+meshforge-ui = "meshforge.ui_app:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -22,7 +23,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-meshforge = ["blender_scripts/*.py"]
+meshforge = ["blender_scripts/*.py", "ui/static/*", "ui/static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

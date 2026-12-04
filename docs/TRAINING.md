@@ -1,5 +1,8 @@
 # Training the MeshForge generator
 
+## Colab
+`notebooks/meshforge_train_colab.ipynb` runs everything on free Colab (T4): dataset build, VAE, flow, held-out check, sampling, packaging and an optional public worker URL. It is resumable (state lives on Drive; each stage stops at a time limit and continues on re-run), uses fp16+GradScaler on T4 and bf16 where supported, and `SMOKE_TEST` validates the whole notebook offline in minutes. `tests/test_notebook.py` executes it that way. A free session trains a small proof of concept, not a Meshy-class model.
+
 ## Data pipeline: source → Blender PBR renders → captions → shards
 ```bash
 pip install -e ".[train]"                       # plus Blender: BLENDER_BIN=/path/blender  or  MESHFORGE_BPY_PYTHON=<python with `pip install bpy`>
