@@ -116,17 +116,24 @@ def build_atlas(mesh: Mesh, res: int, vertex_attrs: dict[str, np.ndarray], bleed
     return Atlas(res, c, idx, pos[c], nrm[c], {k: v[c] for k, v in att.items()}, uvg.astype(np.float32))
 
 
+def _ring_smooth(mesh: Mesh, x: np.ndarray, iters: int) -> np.ndarray:
+    for _ in range(iters):
+        acc = np.zeros(len(x)); cnt = np.zeros(len(x))
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            a, b = mesh.faces[:, i], mesh.faces[:, j]
+            np.add.at(acc, a, x[b]); np.add.at(cnt, a, 1); np.add.at(acc, b, x[a]); np.add.at(cnt, b, 1)
+        x = 0.5 * x + 0.5 * acc / np.maximum(cnt, 1)
+    return x
+
+
 def vertex_channels(mesh: Mesh, ao_rays: int = 24) -> dict[str, np.ndarray]:
-    """Per-vertex signals used by materials. Curvature is smoothed over the 1-ring to suppress triangle noise."""
+    """Per-vertex signals used by materials. Curvature and AO are smoothed over the 1-ring (more passes on dense meshes,
+    where per-vertex ray noise is otherwise visible as triangle facets)."""
     lo, hi = mesh.bounds()
-    curv = curvature_proxy(mesh)
-    # smooth over neighbours
-    acc = np.zeros(len(curv)); cnt = np.zeros(len(curv))
-    for i, j in ((0, 1), (1, 2), (2, 0)):
-        a, b = mesh.faces[:, i], mesh.faces[:, j]
-        np.add.at(acc, a, curv[b]); np.add.at(cnt, a, 1); np.add.at(acc, b, curv[a]); np.add.at(cnt, b, 1)
-    curv = 0.5 * curv + 0.5 * acc / np.maximum(cnt, 1)
+    iters = 1 if len(mesh.vertices) < 20000 else 3 + int(len(mesh.vertices) > 60000) * 3
+    curv = _ring_smooth(mesh, curvature_proxy(mesh), iters)
     curv = np.clip(curv / max(np.percentile(curv, 98), 1e-9), 0, 1)
     n = mesh.vertex_normals()
-    return {"curv": curv.astype(np.float32), "ao": vertex_ao(mesh, ao_rays).astype(np.float32),
+    ao = _ring_smooth(mesh, vertex_ao(mesh, ao_rays).astype(np.float64), iters if len(mesh.vertices) >= 20000 else 0)
+    return {"curv": curv.astype(np.float32), "ao": ao.astype(np.float32),
             "up": np.clip(n[:, 1], 0, 1).astype(np.float32), "height": ((mesh.vertices[:, 1] - lo[1]) / max(hi[1] - lo[1], 1e-9)).astype(np.float32)}

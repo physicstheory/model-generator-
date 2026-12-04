@@ -56,6 +56,26 @@ async def info(request):
                          "profiles": {k: {"target_tris": v.target_tris, "notes": v.notes} for k, v in PROFILES.items()}, "styles": sorted(finishing.STYLES)})
 
 
+async def character(request):
+    from .human import build as B
+    from .human.dna import dna_dict
+    b = await _body(request)
+    try:
+        plan = B.plan_character(str(b.get("description", "")), b.get("dna"), b.get("appearance"), b.get("measurements"), int(b.get("seed", 0)), macros=b.get("macros"))
+        q = b.get("quality", "high")
+        if q not in B.QUALITY:
+            return _err(f"quality must be one of {sorted(B.QUALITY)}")
+        aid = B.submit_character(plan["dna"], plan["appearance"], name=(b.get("description") or "character")[:40], prompt=str(b.get("description") or "character"), quality=q, seed=int(b.get("seed", 0)))
+    except (ValueError, KeyError) as e:
+        return _err(str(e))
+    return JSONResponse({"asset_id": aid, "dna": dna_dict(plan["dna"]), "appearance": plan["appearance"], "interpretation": plan["info"]})
+
+
+async def character_controls(request):
+    from .human import dna as D, text as T
+    return JSONResponse({"macros": D.MACROS, "dna_params": D.PARAMS, "appearance": T.APP_KEYS, "measurements": D.MEASURES})
+
+
 async def assets(request):
     return JSONResponse(jobs.list_assets()[::-1])
 
@@ -177,6 +197,7 @@ async def index(request):
 app = Starlette(routes=[
     Route("/", index),
     Route("/api/info", info), Route("/api/assets", assets), Route("/api/generate", generate, methods=["POST"]),
+    Route("/api/character", character, methods=["POST"]), Route("/api/character/controls", character_controls),
     Route("/api/assets/{aid}", asset), Route("/api/assets/{aid}/mesh", mesh), Route("/api/assets/{aid}/heatmap", heatmap),
     Route("/api/assets/{aid}/texture", texture, methods=["POST"]),
     Route("/api/assets/{aid}/rig", rig_get), Route("/api/assets/{aid}/rig", rig_post, methods=["POST"]),

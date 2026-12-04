@@ -39,3 +39,6 @@ canvas#hmCanvas{width:100%;border-radius:10px;border:1px solid var(--line);image
 .files{display:flex;flex-direction:column;gap:6px}.files a{display:flex;justify-content:space-between;color:var(--tx);text-decoration:none;background:var(--card2);padding:9px 11px;border-radius:10px;border:1px solid transparent;transition:.15s}.files a:hover{border-color:var(--acc)}.files small{color:var(--mut)}
 .toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:9}.toast{background:#151926ee;backdrop-filter:blur(10px);border:1px solid var(--line);border-left:3px solid var(--acc2);padding:10px 14px;border-radius:10px;max-width:360px;animation:ti .25s}.toast.bad{border-left-color:var(--bad)}.toast.ok{border-left-color:var(--ok)}@keyframes ti{from{opacity:0;transform:translateY(8px)}}
 @media(max-width:1100px){.layout{grid-template-columns:1fr;overflow:auto;height:auto}body{overflow:auto}.stage{min-height:60vh}}
+
+.chr .sliders{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:8px 0}.chr .sl{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--mut,#98a2b3)}.chr .sl input{width:100%}
+.chr textarea{min-height:48px}

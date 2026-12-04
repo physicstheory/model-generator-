@@ -68,5 +68,10 @@ Verified: curation, winding-number occupancy, both training loops on CPU with th
 4. Learned PBR texturing; optional learned quad topology.
 5. Blind human evaluation against the quality bar you are targeting, then ship.
 
+## Humanoid characters (human/)
+Training here means **learning the mapping from descriptions to the DNA vector**, with the template/blendshape basis fixed.
+`python -m meshforge.human.learn --steps 3000` samples characters from a correlated prior (macros sex/age/weight/muscle/height → micro params + noise), writes a caption for each from the controlled vocabulary in `human/text.py`, and trains a hashed bag-of-n-grams MLP with a Gaussian NLL head (mean + variance per DNA/appearance output). It reports held-out MAE vs. a zero baseline and vs. the rule parser, plus 1σ coverage.
+Verified: it beats the zero baseline and matches the rule parser (both see the same vocabulary); sigma coverage is ~0.7 as expected for a calibrated 1σ. Not verified: anything about real-world language, real scans or photos. To go further you would need licensed body/face scan data to replace the procedural basis with statistics (PCA/learned blendshapes) and image→DNA training on photos paired with scans.
+
 ## Licensing
 Everything under `meshforge.train` is original code. Do not initialise from TRELLIS or Hunyuan3D weights if you want the model to be your own: fine-tuning is a derivative and inherits their license (Hunyuan3D excludes the EU, UK and South Korea). Learning from their papers is fine. DINOv2 is Apache-2.0.

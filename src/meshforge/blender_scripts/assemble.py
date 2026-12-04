@@ -76,6 +76,20 @@ def main():
         obj.data.materials.append(make_material("pbr", c["textures"]))
     report = {"vertices": len(obj.data.vertices), "uv_layers": len(obj.data.uv_layers), "textured": bool(c.get("textures")), "bones": 0}
 
+    if c.get("shape_keys"):  # morph targets: npz of per-vertex deltas (model frame, Y up) -> glTF morph targets
+        import numpy as np
+        z = np.load(c["shape_keys"]["npz"])
+        obj.shape_key_add(name="Basis", from_mix=False)
+        n = len(obj.data.vertices)
+        co = np.empty(n * 3, np.float32); obj.data.vertices.foreach_get("co", co); co = co.reshape(-1, 3)
+        for key in z.files:
+            d = z[key].astype(np.float32)
+            if len(d) != n:
+                raise RuntimeError(f"shape key {key}: {len(d)} deltas for {n} vertices")
+            sk = obj.shape_key_add(name=key, from_mix=False)
+            sk.data.foreach_set("co", (co + np.stack([d[:, 0], -d[:, 2], d[:, 1]], 1)).ravel())
+        report["shape_keys"] = list(z.files)
+
     if c.get("blueprint") and c.get("weights"):
         W = c["weights"]
         if len(obj.data.vertices) != len(W["idx"]):

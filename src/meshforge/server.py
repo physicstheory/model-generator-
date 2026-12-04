@@ -76,6 +76,36 @@ def create_asset(prompt: str, profile: str = "game_prop", style: str = "painted"
 
 
 @mcp.tool()
+def character_controls() -> dict:
+    """Everything you can set when building a human: DNA parameters (standardised, ~N(0,1), clipped to +-3), macro controls, appearance
+    keys, expression names, measurement keys, and the description vocabulary the text model understands."""
+    from .human import dna as D, text as T
+    return {"dna_params": {"face": D.FACE, "body": D.BODY}, "macros": D.MACROS, "appearance": {k: "0..1" for k in T.APP_KEYS},
+            "measurements_m": D.MEASURES, "expressions": ["jawOpen", "mouthSmile", "mouthFrown", "browUp", "browDown", "mouthPucker", "cheekPuff", "noseSneer"],
+            "vocabulary": {"macro": sorted(T.MACRO_WORDS), "features": sorted(T.MICRO_WORDS), "appearance": sorted(T.APP_WORDS)},
+            "notes": "Unknown words are ignored. Base body is an unclothed neutral mannequin: no hair, eyes, teeth or clothing, simple hands (no fingers)."}
+
+
+@mcp.tool()
+def create_character(description: str = "", dna: dict | None = None, appearance: dict | None = None, measurements: dict | None = None,
+                     macros: dict | None = None, quality: str = "high", seed: int = 0, wait: bool = True) -> dict:
+    """Build a rigged, UV'd, skin-textured HUMANOID (MetaHuman-style: one fixed template deformed by a DNA vector; ~138k tris, 24-bone
+    skeleton, expression morph targets, 2k PBR skin maps). Give any of: `description` (e.g. "tall muscular old man, broad jaw, pale, bearded"),
+    `measurements` in metres (height, shoulder_width, chest_width, waist_width, hip_width, leg_length, arm_span, head_width, head_height, jaw_width,
+    torso_depth), explicit `dna` overrides ({param: value}, see character_controls), `appearance` ({melanin, redness, freckles, stubble, age, oil,
+    hair_melanin, lip_color: 0..1}), `macros` ({sex -1..1, age/weight/muscle/height ~-2..2}). quality: preview(1k, ~15s)|high(2k, ~1min)|ultra(4k, ~6min). Then use get_asset_package / finalize_asset for GLB."""
+    from .human import build as B
+    from .human.dna import dna_dict
+    plan = B.plan_character(description, dna, appearance, measurements, seed, macros=macros)
+    aid = B.submit_character(plan["dna"], plan["appearance"], name=(description or "character")[:40], prompt=description or "character", quality=quality, seed=seed)
+    out = {"asset_id": aid, "plan": {"dna": dna_dict(plan["dna"]), "appearance": plan["appearance"], "interpretation": plan["info"]}}
+    if wait:
+        out["status"] = jobs.wait(aid, timeout=900)
+        out["next"] = "get_asset_package(asset_id) for the whole file; finalize_asset(asset_id) for textured+rigged GLB with morph targets"
+    return out
+
+
+@mcp.tool()
 def get_asset_package(asset_id: str) -> dict:
     """THE WHOLE FILE in one call: stats, file paths, heat maps + material zones, texture plan, rig blueprint, what is still
     missing, and a how-to guide. Everything needed to texture, rig and finish the asset yourself."""

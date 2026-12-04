@@ -259,6 +259,35 @@ async function generate() {
   } catch (e) { toast(e.message, "bad"); } finally { busy(); refreshList(); }
 }
 
+// ---------------------------------------------------------------- character
+const CHR = [["sex", "Masculine", -1, 1, 0.05], ["age", "Age", -2, 2, 0.1], ["weight", "Weight", -2.5, 2.5, 0.1], ["muscle", "Muscle", -2, 2.5, 0.1], ["height", "Height", -2.5, 2.5, 0.1], ["melanin", "Skin tone", 0, 1, 0.01], ["stubble", "Stubble", 0, 1, 0.05], ["freckles", "Freckles", 0, 1, 0.05]];
+const CHR_APP = new Set(["melanin", "stubble", "freckles"]);
+(function () {
+  const box = $("#chrSliders"); if (!box) return;
+  box.innerHTML = CHR.map(([k, l, a, b, st]) => `<label class="sl"><span>${l}</span><input type="range" id="chr_${k}" min="${a}" max="${b}" step="${st}" value="${k === "melanin" ? 0.4 : 0}" data-touched="0"></label>`).join("");
+  box.querySelectorAll("input").forEach((i) => i.oninput = () => { i.dataset.touched = "1"; });
+})();
+async function buildCharacter() {
+  const description = $("#chrText").value.trim(), touched = {}, app = {};
+  CHR.forEach(([k]) => { const el = $("#chr_" + k); if (el.dataset.touched === "1") touched[k] = parseFloat(el.value); });
+  if (!description && !Object.keys(touched).length) { toast("Describe the character or move a slider", "bad"); return; }
+  // sliders are macro controls: expand them to DNA params client-side via the server's linear macro map would be ideal; here we send macros as dna hints
+  const macros = {}; Object.entries(touched).forEach(([k, v]) => { if (CHR_APP.has(k)) app[k] = v; else macros[k] = v; });
+  busy("Building character…");
+  try {
+    const r = await api("/character", { body: { description, macros, appearance: app, quality: $("#chrQuality").value } });
+    await select(r.asset_id);
+    for (let i = 0; i < 1800; i++) {
+      await new Promise((x) => setTimeout(x, 800)); await refreshAsset();
+      const st = S.st; $("#busyMsg").textContent = { queued: "Queued…", generating: "Deforming template…", texturing: "Baking skin (pores, stubble, brows)…" }[st.state] || "Working…";
+      if (st.state === "failed") throw new Error(st.error || "character failed");
+      if (st.state === "done") break;
+    }
+    S.geo = null; S.plan = null; await select(r.asset_id); toast("Character ready: Rig tab shows the skeleton, Export builds the GLB with morph targets", "ok");
+  } catch (e) { toast(e.message, "bad"); } finally { busy(); refreshList(); }
+}
+$("#chrGo") && ($("#chrGo").onclick = buildCharacter);
+
 // ---------------------------------------------------------------- wiring
 $$("#profile button").forEach((b) => b.onclick = () => { S.profile = b.dataset.v; $$("#profile button").forEach((x) => x.classList.toggle("on", x === b)); });
 $("#go").onclick = generate;

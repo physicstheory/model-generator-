@@ -130,6 +130,8 @@ def finalize(asset_id: str, fbx: bool = False, timeout: int = 600) -> dict:
         cfg["outputs"]["fbx"] = str(d / "final.fbx")
     if has_textures(asset_id):
         cfg["textures"] = {n: str(d / f"{n}.png") for n in ("albedo", "roughness", "metallic", "normal") if (d / f"{n}.png").exists()}
+    if (d / "expressions.npz").exists():
+        cfg["shape_keys"] = {"npz": str(d / "expressions.npz")}
     if (d / "rig.json").exists() and (d / "weights.npz").exists():
         z = np.load(d / "weights.npz")
         cfg["blueprint"] = json.loads((d / "rig.json").read_text())
@@ -186,7 +188,7 @@ def package(asset_id: str, heatmap_res: int = 24) -> dict:
     pkg = {
         "schema": "meshforge.package/1", "asset_id": asset_id, "prompt": s.get("prompt"), "profile": s.get("profile"),
         "stats": s.get("stats"), "state": {"textured": has_textures(asset_id), "rigged": rg is not None, "finalized": (d / "final.glb").exists()},
-        "frame": {"up": "+Y", "forward": "+Z", "left": "+X", "units": "longest side = 1.0"},
+        "frame": {"up": "+Y", "forward": "+Z", "left": "+X", "units": s.get("units", "longest side = 1.0")},
         "files": {f: str(d.resolve() / f) for f in files},
         "heatmap": hm, "texture_plan": plan, "styles_available": sorted(STYLES),
         "rig": rg, "rig_proposal_needed": rg is None, "archetypes": list(rigging.ARCHETYPES),

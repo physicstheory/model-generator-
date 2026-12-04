@@ -65,6 +65,7 @@ class Ctx:
         self.plan, self.scale, self.wear_k, self.dirt_k, self.relief, self.seed = plan, scale, wear, dirt, relief, seed
         lo, hi = pos.min(0), pos.max(0)
         self.size = float(max((hi - lo).max(), 1e-6))
+        self.attr = {}
         self.p = (pos - lo) / self.size  # normalised object coords, 0..1 on the longest side
         self.axis = int(np.argmax(hi - lo))  # long axis, used for grain direction
 
@@ -204,11 +205,60 @@ def generic(c: Ctx):
     return base_col, np.clip(r + (fine - 0.5) * 0.2, 0.05, 1).astype(np.float32), np.full(len(macro), m, np.float32), (fine * 0.3).astype(np.float32)
 
 
-MATERIALS = {"wood": wood, "metal": metal, "stone": stone, "leather": leather, "fabric": fabric, "plastic": plastic, "painted": painted, "concrete": concrete, "generic": generic}
+
+def skin(c: Ctx):
+    """Human skin. plan["skin"] = {tone: [r,g,b], redness, freckles, age (0..1), stubble (0..1), lip: [r,g,b], brow: [r,g,b], oil}.
+    Region masks come from per-vertex attributes (c.attr): lips, brow, cheek, nose, ear, forehead, beard, eye. Units are metres via c.size."""
+    sk = c.plan.get("skin", {})
+    tone = np.array(sk.get("tone", [198, 150, 124]), np.float32); redness = float(sk.get("redness", 0.35)); age = float(sk.get("age", 0.2))
+    freckles = float(sk.get("freckles", 0.0)); stubble = float(sk.get("stubble", 0.0)); oil = float(sk.get("oil", 0.5))
+    lipc = np.array(sk.get("lip", tone * np.array([0.82, 0.55, 0.58])), np.float32); browc = np.array(sk.get("brow", [58, 42, 32]), np.float32)
+    A = c.attr; g = lambda k: A.get(k, np.zeros(len(c.p), np.float32))
+    m = c.size  # one unit of c.p is `size` metres
+    F = lambda cell_m: m / cell_m / c.scale  # noise frequency (per p-unit) for a feature of `cell_m` metres
+    macro = fbm(c.p, 4, 3.0 * c.scale, c.seed + 1)                      # blotchy tone, ~30 cm
+    mid = fbm(c.p, 3, F(0.03), c.seed + 2)                               # ~3 cm mottling
+    pore = fbm(c.p, 2, F(0.0016), c.seed + 3)                            # ~1.6 mm micro-relief
+    vor, vor2 = voronoi(c.p, F(0.0022), c.seed + 4)                      # pore cell structure
+    cell = smooth(vor2 - vor, 0.0, 0.35)                                 # ridges between cells
+    col = np.broadcast_to(tone, (len(macro), 3)).copy() * (0.92 + 0.16 * macro[:, None]) * (0.96 + 0.08 * mid[:, None])
+    # blood flow: cheeks, nose, ears, knuckle-ish areas are redder; lips take their own colour
+    flush = np.clip(0.35 * g("cheek") + 0.5 * g("nose") + 0.55 * g("ear"), 0, 1) * redness
+    col = _mix(col, col * np.array([1.12, 0.78, 0.74], np.float32), flush * (0.6 + 0.4 * mid))
+    col = _mix(col, np.broadcast_to(lipc, col.shape) * (0.9 + 0.2 * mid[:, None]), np.clip(g("lips") * 1.4, 0, 1))
+    # under-eye / socket shading (veins show through thin skin)
+    col = _mix(col, col * np.array([0.78, 0.74, 0.82], np.float32), np.clip(g("eye"), 0, 1) * 0.55)
+    # freckles / sun spots
+    if freckles > 0:
+        fv, _ = voronoi(c.p, F(0.004), c.seed + 9)
+        spot = smooth(0.22 - fv * 0.5 + (fbm(c.p, 2, F(0.02), c.seed + 8) - 0.5) * 0.3, 0.0, 0.12) * np.clip(0.4 * g("cheek") + 0.8 * g("nose") + 0.15 * (c.up > 0.5), 0, 1) * freckles
+        col = _mix(col, col * np.array([0.72, 0.58, 0.46], np.float32), spot)
+    # eyebrows: dense dark hair texture on the brow mask
+    hair = smooth(fbm(c.p, 2, F(0.0012), c.seed + 11), 0.35, 0.7)
+    col = _mix(col, np.broadcast_to(browc, col.shape) * (0.8 + 0.4 * pore[:, None]), np.clip(g("brow") * (0.55 + 0.45 * hair), 0, 1))
+    # stubble / beard shadow
+    if stubble > 0:
+        st = smooth(fbm(c.p, 1, F(0.0008), c.seed + 13) + (pore - 0.5) * 0.3, 0.45 - 0.2 * stubble, 0.75) * g("beard") * stubble
+        col = _mix(col, col * 0.52 + np.array([6, 5, 6], np.float32), st * 0.8)
+    # ageing: wrinkle lines (ridged noise) on forehead / eye corners / mouth, plus age spots and slight desaturation
+    w = np.abs(fbm(c.p, 3, F(0.03), c.seed + 15, aniso=(1, 5, 1)) - 0.5) * 2
+    wr = (1 - smooth(w, 0.0, 0.18)) * np.clip(g("forehead") * 0.9 + g("eye") * 0.8 + g("lips") * 0.0 + g("cheek") * 0.25, 0, 1) * age
+    col = _mix(col, col * np.array([0.78, 0.7, 0.68], np.float32), wr * 0.5)
+    gray = col.mean(1, keepdims=True); col = col + (gray - col) * 0.18 * age
+    # roughness: oily T-zone is glossy, lips glossy, cheeks/body satin, aged skin drier
+    rough = 0.52 - 0.14 * oil * np.clip(g("nose") + 0.6 * g("forehead"), 0, 1) - 0.2 * g("lips") + 0.1 * age + (pore - 0.5) * 0.12 - 0.05 * cell
+    height = (-(1 - cell) * 0.35 + (pore - 0.5) * 0.45 - wr * 0.9 - np.clip(g("lips"), 0, 1) * 0.15 * (fbm(c.p, 2, F(0.002), c.seed + 17) - 0.5)).astype(np.float32)
+    height *= 0.6 + 0.4 * (1 - np.clip(g("lips"), 0, 1) * 0.5)
+    return col.astype(np.float32), np.clip(rough, 0.08, 0.9).astype(np.float32), np.zeros(len(macro), np.float32), height
+
+
+MATERIALS = {"skin": skin, "wood": wood, "metal": metal, "stone": stone, "leather": leather, "fabric": fabric, "plastic": plastic, "painted": painted, "concrete": concrete, "generic": generic}
 
 
 def shade(c: Ctx, material: str):
     fn = MATERIALS.get(material, generic)
     col, rough, metal_, height = fn(c)
+    if material == "skin":  # no wear/dirt zones on skin
+        return np.clip(col, 0, 255), np.clip(rough, 0.03, 1), np.asarray(metal_, np.float32), height
     col, rough, metal_, height = _finish(c, col, rough, np.asarray(metal_, np.float32), height)
     return np.clip(col, 0, 255), np.clip(rough, 0.03, 1), np.clip(metal_, 0, 1), height
