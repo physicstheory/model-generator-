@@ -25,6 +25,7 @@ class TrainConfig:
     workers: int = 4
     amp: bool = True
     seed: int = 0
+    max_minutes: float = 0.0  # stop gracefully (with a checkpoint) after this long; 0 = no limit. For Colab session limits
 
 
 @dataclass

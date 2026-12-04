@@ -56,8 +56,26 @@ def _save(path, **kw):
     tmp.replace(path)  # atomic: a killed run never leaves a corrupt checkpoint
 
 
-def _autocast(dev, on):
-    return torch.autocast(dev.type, dtype=torch.bfloat16, enabled=on and dev.type == "cuda")
+def _amp(dev, on):
+    """(autocast ctx factory, GradScaler). bf16 where the GPU supports it (A100/L4/H100), fp16+scaler on T4-class GPUs."""
+    use = on and dev.type == "cuda"
+    bf16 = use and torch.cuda.is_bf16_supported()
+    dtype = torch.bfloat16 if bf16 else torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=use and not bf16)
+    return (lambda: torch.autocast(dev.type, dtype=dtype, enabled=use)), scaler
+
+
+def _step(loss, opt, scaler, params, clip):
+    opt.zero_grad(set_to_none=True)
+    scaler.scale(loss).backward()
+    scaler.unscale_(opt)
+    torch.nn.utils.clip_grad_norm_(params, clip)
+    scaler.step(opt)
+    scaler.update()
+
+
+def _time_up(t, t0):
+    return t.max_minutes > 0 and (time.time() - t0) / 60 >= t.max_minutes
 
 
 def train_vae(cfg: Config) -> dict:
@@ -76,24 +94,28 @@ def train_vae(cfg: Config) -> dict:
     if rank == 0:
         print(f"[vae] params={count_params(model)/1e6:.1f}M device={dev} world={world} resume_step={step}")
     hist, t0 = [], time.time()
+    autocast, scaler = _amp(dev, t.amp)
     while step < t.steps:
         b = {k: (v.to(dev, non_blocking=True) if torch.is_tensor(v) else v) for k, v in next(dl).items()}
         for g in opt.param_groups:
             g["lr"] = _lr(step, t)
-        with _autocast(dev, t.amp):
+        with autocast():
             logits, kl = net(b["surface"], b["queries"])
             bce = F.binary_cross_entropy_with_logits(logits.float(), b["occ"])
             loss = bce + t.kl_weight * kl.float()
-        opt.zero_grad(set_to_none=True); loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), t.grad_clip); opt.step(); step += 1
+        _step(loss, opt, scaler, model.parameters(), t.grad_clip); step += 1
+        stop = _time_up(t, t0)
         if rank == 0:
             pred = logits.detach() > 0; gt = b["occ"] > 0.5
             iou = ((pred & gt).sum() / ((pred | gt).sum().clamp(min=1))).item()
             hist.append({"step": step, "bce": bce.item(), "kl": kl.item(), "iou": iou})
             if step % t.log_every == 0:
                 print(f"[vae] step {step} bce={bce.item():.4f} kl={kl.item():.3f} iou={iou:.3f} {(time.time()-t0)/step:.2f}s/it")
-            if step % t.ckpt_every == 0 or step == t.steps:
+            if step % t.ckpt_every == 0 or step == t.steps or stop:
                 _save(ck, model=model.state_dict(), opt=opt.state_dict(), step=step, cfg=cfg_dict(cfg.vae))
+        if stop:
+            if rank == 0: print(f"[vae] time limit reached at step {step}; checkpoint saved, rerun to resume")
+            break
     return {"history": hist, "ckpt": str(ck)}
 
 
@@ -123,6 +145,7 @@ def train_flow(cfg: Config) -> dict:
     if rank == 0:
         print(f"[flow] params={count_params(model)/1e6:.1f}M device={dev} world={world} resume_step={step}")
     hist, t0 = [], time.time()
+    autocast, scaler = _amp(dev, t.amp)
     while step < t.steps:
         b = {k: (v.to(dev, non_blocking=True) if torch.is_tensor(v) else v) for k, v in next(dl).items()}
         with torch.no_grad():
@@ -135,7 +158,7 @@ def train_flow(cfg: Config) -> dict:
         xt = (1 - tt)[:, None, None] * noise + tt[:, None, None] * z
         for g in opt.param_groups:
             g["lr"] = _lr(step, t)
-        with _autocast(dev, t.amp):
+        with autocast():
             fc = cfg.flow
             u = torch.rand(len(z), device=dev)
             has_txt = model.txt is not None
@@ -145,13 +168,16 @@ def train_flow(cfg: Config) -> dict:
             cond = model.cond(b["image"], list(b["caption"]) if has_txt else None, drop_image=null | txt_only, drop_text=(null | img_only) if has_txt else None)
             v = net(xt, tt, cond)
             loss = F.mse_loss(v.float(), z - noise)
-        opt.zero_grad(set_to_none=True); loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), t.grad_clip); opt.step(); step += 1
+        _step(loss, opt, scaler, model.parameters(), t.grad_clip); step += 1
+        stop = _time_up(t, t0)
         _ema_update(ema, model, min(t.ema, (1 + step) / (10 + step)))
         if rank == 0:
             hist.append({"step": step, "loss": loss.item()})
             if step % t.log_every == 0:
                 print(f"[flow] step {step} loss={loss.item():.4f} {(time.time()-t0)/step:.2f}s/it")
-            if step % t.ckpt_every == 0 or step == t.steps:
+            if step % t.ckpt_every == 0 or step == t.steps or stop:
                 _save(ck, model=model.state_dict(), ema=ema.state_dict(), opt=opt.state_dict(), step=step, latent_scale=scale, cfg=cfg_dict(cfg.vae, cfg.flow))
+        if stop:
+            if rank == 0: print(f"[flow] time limit reached at step {step}; checkpoint saved, rerun to resume")
+            break
     return {"history": hist, "ckpt": str(ck)}

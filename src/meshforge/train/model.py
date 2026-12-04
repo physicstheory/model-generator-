@@ -38,6 +38,7 @@ class FlowConfig:
     text_only_prob: float = 0.25  # P(image dropped, text kept): teaches direct text-to-3D
     image_only_prob: float = 0.15  # P(text dropped, image kept)
     image_encoder: str = "tiny"  # "tiny" (trained from scratch) or "dinov2" (frozen, recommended)
+    dinov2_name: str = "dinov2_vitl14"  # vits14 / vitb14 / vitl14 / vitg14; smaller = fits free GPUs
     text_encoder: str = "none"  # "none" | "tiny" (byte-level, from scratch) | "clip" (frozen OpenAI CLIP ViT-L/14, MIT)
 
 
@@ -214,7 +215,7 @@ def make_text_encoder(cfg: FlowConfig):
 
 def make_image_encoder(cfg: FlowConfig) -> nn.Module:
     if cfg.image_encoder == "dinov2":
-        return Dinov2Encoder()
+        return Dinov2Encoder(cfg.dinov2_name)
     return TinyImageEncoder(min(cfg.cond_dim, 256), cfg.image_res)
 
 
